@@ -1,0 +1,185 @@
+================================================================
+HALLAZGOS Y CONCLUSIONES — PRUEBAS DE API PETSTORE
+Automatización con Karate Framework + JUnit 5
+================================================================
+
+PROYECTO  : PetStore API Test Automation
+EJERCICIO : Opción 2 de APIs
+FECHA     : 2024
+AUTOR     : QA Automation Engineer
+API BASE  : https://petstore.swagger.io/v2
+DOC API   : https://petstore.swagger.io/
+
+================================================================
+1. DESCRIPCIÓN DEL EJERCICIO
+================================================================
+
+Se automatizaron 4 escenarios de prueba sobre la API REST de
+PetStore, cubriendo el ciclo de vida completo de una mascota:
+
+  ✅ POST   /pet              — Añadir una mascota a la tienda
+  ✅ GET    /pet/{petId}      — Consultar la mascota por ID
+  ✅ PUT    /pet              — Actualizar nombre y estatus a "sold"
+  ✅ GET    /pet/findByStatus — Consultar mascotas por estatus "sold"
+
+RESULTADO: ✅ TODOS LOS ESCENARIOS PASARON EXITOSAMENTE
+
+================================================================
+2. TECNOLOGÍA SELECCIONADA Y JUSTIFICACIÓN
+================================================================
+
+Se eligió KARATE FRAMEWORK por las siguientes razones:
+
+2.1 Ventajas de Karate sobre alternativas (RestAssured, Cypress):
+
+  a) Sintaxis Gherkin nativa para APIs: no se necesitan step
+     definitions separados como en Cucumber + RestAssured. El
+     feature file ES el test, sin código Java intermedio.
+
+  b) Assertions JSON inline muy expresivas:
+     - '#notnull'    → el campo existe y no es null
+     - '#number'     → el campo es un número
+     - '#array'      → la respuesta es un array
+     - '#[1]'        → el array tiene exactamente 1 elemento
+     Estas expresiones de Karate eliminan la necesidad de
+     importar librerías de matchers (Hamcrest, AssertJ).
+
+  c) Variables con 'def' y reutilización entre pasos:
+     * def petId = response.id
+     * path '/pet/' + petId
+     Permite encadenar llamadas sin código Java adicional.
+
+  d) Funciones JavaScript inline para filtrado y lógica:
+     * def checkStatus = function(pet){ return pet.status == 'sold' }
+     * def allSold = karate.filter(response, checkStatus)
+     Esto permite validaciones complejas sin salir del feature.
+
+  e) Reportes HTML automáticos sin plugins adicionales.
+
+  f) No requiere navegador ni configuración de WebDriver,
+     ideal para pruebas de API puras.
+
+================================================================
+3. HALLAZGOS TÉCNICOS DE LA API PETSTORE
+================================================================
+
+3.1 ENDPOINT POST /pet:
+  - El campo "id" con valor 0 hace que el servidor genere un ID
+    automático. Si se envía un ID específico y ya existe, la API
+    no retorna error sino que actualiza el registro existente.
+  - La respuesta retorna el objeto completo con el ID asignado.
+  - Status code esperado: 200 (no 201, a diferencia de buenas
+    prácticas REST — esto es un hallazgo relevante).
+
+3.2 ENDPOINT GET /pet/{petId}:
+  - Retorna 404 si el ID no existe, con cuerpo:
+    {"code": 1, "type": "error", "message": "Pet not found"}
+  - La propagación del registro creado es inmediata en la mayoría
+    de los casos, aunque en alta concurrencia puede haber demora.
+
+3.3 ENDPOINT PUT /pet:
+  - Requiere enviar el objeto COMPLETO (no es PATCH parcial).
+    Si se omiten campos como photoUrls, se borran del registro.
+  - El campo "status" acepta solo: available, pending, sold.
+    Valores distintos no generan error 400 sino que se aceptan.
+  - Status code esperado: 200.
+
+3.4 ENDPOINT GET /pet/findByStatus:
+  - Acepta múltiples valores: ?status=available&status=pending
+  - La API es eventualmente consistente: mascotas recién
+    marcadas como "sold" pueden tardar hasta 2-3 segundos
+    en aparecer en los resultados de búsqueda.
+  - Retorna un array vacío [] si no hay mascotas con ese status,
+    no un 404. Esto es correcto según buenas prácticas REST.
+  - Esta API es pública y compartida: siempre habrá muchos
+    resultados de otros usuarios en el listado.
+
+3.5 OBSERVACIONES DE CALIDAD DE LA API:
+  - La API usa status 200 para creación (debería ser 201).
+  - No hay autenticación requerida para operaciones de escritura
+    (POST/PUT/DELETE), lo cual es correcto para un entorno de
+    pruebas pero sería una vulnerabilidad en producción.
+  - La documentación Swagger en petstore.swagger.io está
+    desactualizada en algunos endpoints (v2 vs v3).
+  - Los IDs generados son de tipo long (enteros grandes), lo
+    que puede causar pérdida de precisión en algunos clientes
+    JavaScript que usan Number (máx 2^53 - 1).
+
+================================================================
+4. DISEÑO DE LOS ESCENARIOS
+================================================================
+
+4.1 DECISIÓN: Escenarios autocontenidos
+  Cada escenario crea su propia mascota en lugar de compartir
+  estado entre escenarios. Esto garantiza:
+  - Independencia: un escenario fallido no rompe los demás
+  - Reproducibilidad: cada ejecución parte de datos limpios
+  - Paralelizabilidad: los escenarios pueden correr en paralelo
+
+4.2 VALIDACIONES IMPLEMENTADAS:
+  Escenario 1 (POST):
+    - Status HTTP 200
+    - ID generado no es null y es un número
+    - Nombre y categoría retornan correctamente
+    - Status es "available"
+
+  Escenario 2 (GET por ID):
+    - Status HTTP 200
+    - ID en respuesta coincide con el ID consultado
+    - Todos los campos del objeto coinciden con los creados
+    - El array photoUrls tiene exactamente 1 elemento
+
+  Escenario 3 (PUT - actualización):
+    - Status HTTP 200
+    - El nombre fue actualizado a "Firulais Actualizado"
+    - El status fue actualizado a "sold"
+    - El ID no cambia
+
+  Escenario 4 (GET por estatus):
+    - Status HTTP 200
+    - La respuesta es un array no vacío
+    - TODOS los elementos del array tienen status "sold"
+    - La mascota recién creada con status sold aparece
+      en los resultados
+
+================================================================
+5. CONCLUSIONES GENERALES
+================================================================
+
+5.1 Karate es la herramienta más adecuada para pruebas de API
+    cuando se busca: legibilidad, poco código boilerplate, y
+    reportes out-of-the-box. Supera a RestAssured en legibilidad
+    y a Postman/Newman en capacidad de validación programática.
+
+5.2 La API de PetStore cumple con los contratos documentados
+    en Swagger para los 4 endpoints evaluados, aunque presenta
+    algunas desviaciones de las buenas prácticas REST estándar
+    (uso de 200 en lugar de 201 para creación).
+
+5.3 El diseño de escenarios autocontenidos (cada uno crea sus
+    propios datos) es una práctica recomendada para pruebas de
+    API en entornos compartidos, ya que evita dependencias de
+    estado que hacen las pruebas frágiles e impredecibles.
+
+5.4 La consistencia eventual del endpoint findByStatus es un
+    comportamiento a documentar como hallazgo: en entornos de
+    CI/CD con ejecución rápida podría ser necesario agregar un
+    retry o un wait explícito antes de la consulta por estatus.
+
+================================================================
+6. MEJORAS PROPUESTAS
+================================================================
+
+  [ ] Agregar pruebas negativas: ID inexistente (404), status
+      inválido, body malformado (400)
+  [ ] Parametrizar datos de prueba con Karate Examples/DataTable
+  [ ] Agregar escenario DELETE /pet/{petId} para cleanup
+  [ ] Configurar retry en findByStatus para manejar consistencia
+      eventual
+  [ ] Integrar con pipeline CI/CD (GitHub Actions)
+  [ ] Agregar validación de schema JSON con karate.match schema
+  [ ] Agregar pruebas de performance con Karate Gatling
+
+================================================================
+FIN DEL DOCUMENTO
+================================================================
